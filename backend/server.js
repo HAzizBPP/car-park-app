@@ -16,7 +16,7 @@ app.use(express.json());
 const employeeMap = new Map(); 
 const activeBookings = new Set(); 
 let allBookings = []; 
-let waitlistQueue = []; // FIFO Queue data structure for the waitlist
+let waitlistQueue = []; 
 
 async function loadData() {
   try {
@@ -35,7 +35,7 @@ async function loadData() {
       activeBookings.add(`${booking.employeeId}_${booking.date}`);
     });
 
-    console.log(`[DATA] Loaded ${employeeMap.size} employees, ${allBookings.length} bookings, and ${waitlistQueue.length} on waitlist.`);
+    console.log(`[DATA] Loaded ${employeeMap.size} employees, ${allBookings.length} bookings, and ${waitlistQueue.length} waitlist entries.`);
   } catch (error) {
     console.error('[ERROR] Failed to load data files:', error);
   }
@@ -54,12 +54,28 @@ app.post('/api/login', (req, res) => {
   return res.status(200).json({ user: userProfile });
 });
 
+// GET /api/grid?date=YYYY-MM-DD
 app.get('/api/grid', (req, res) => {
   const { date } = req.query;
   const targetDate = date || new Date().toISOString().split('T')[0];
 
   const grid = Array(5).fill().map(() => Array(5).fill(null));
 
+  // Check if target date is a Friday
+  const isFriday = new Date(targetDate + 'T00:00:00').getDay() === 5;
+
+  if (isFriday) {
+    // Fill 24 out of 25 spots with system reservations, leaving E-5 (row 4, col 4) open
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) {
+        if (!(r === 4 && c === 4)) {
+          grid[r][c] = { employeeId: 'SYS_RESERVED', row: r, col: c, date: targetDate };
+        }
+      }
+    }
+  }
+
+  // Overlay actual bookings from ledger
   allBookings.forEach(booking => {
     if (booking.date === targetDate) {
       grid[booking.row][booking.col] = booking;
@@ -69,7 +85,6 @@ app.get('/api/grid', (req, res) => {
   res.status(200).json({ grid });
 });
 
-// UPGRADED: Only returns bookings for today or in the future
 app.get('/api/bookings/:employeeId', (req, res) => {
   const { employeeId } = req.params;
   const today = new Date().toISOString().split('T')[0];
@@ -78,6 +93,13 @@ app.get('/api/bookings/:employeeId', (req, res) => {
     b => b.employeeId === employeeId && b.date >= today
   );
   res.status(200).json({ bookings: userBookings });
+});
+
+// GET /api/waitlist/:employeeId - Fetch active waitlist entries for user
+app.get('/api/waitlist/:employeeId', (req, res) => {
+  const { employeeId } = req.params;
+  const userWaitlist = waitlistQueue.filter(w => w.employeeId === employeeId);
+  res.status(200).json({ waitlist: userWaitlist });
 });
 
 app.post('/api/book', async (req, res) => {
@@ -89,8 +111,10 @@ app.post('/api/book', async (req, res) => {
     return res.status(409).json({ error: 'You already have a booking for this date.' });
   }
 
+  const isFriday = new Date(bookingDate + 'T00:00:00').getDay() === 5;
   const spaceTaken = allBookings.some(b => b.date === bookingDate && b.row === row && b.col === col);
-  if (spaceTaken) {
+  
+  if (spaceTaken || (isFriday && (row !== 4 || col !== 4) && !allBookings.some(b => b.date === bookingDate && b.row === row && b.col === col))) {
     return res.status(400).json({ error: 'Space is already occupied on this date.' });
   }
 
@@ -104,23 +128,17 @@ app.post('/api/book', async (req, res) => {
     ledgerData.bookings = allBookings;
     await fs.writeFile(ledgerPath, JSON.stringify(ledgerData, null, 2));
 
-    const grid = Array(5).fill().map(() => Array(5).fill(null));
-    allBookings.filter(b => b.date === bookingDate).forEach(b => {
-      grid[b.row][b.col] = b;
-    });
-
-    return res.status(200).json({ message: 'Booking confirmed', grid });
+    return res.status(200).json({ message: 'Booking confirmed' });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to save booking.' });
   }
 });
 
-// NEW: Cancel a booking and automatically process the waitlist Queue
+// Cancel a booking and automatically process waitlist FIFO queue
 app.post('/api/cancel', async (req, res) => {
   const { employeeId, date } = req.body;
   const bookingKey = `${employeeId}_${date}`;
 
-  // 1. Remove the booking
   const bookingIndex = allBookings.findIndex(b => b.employeeId === employeeId && b.date === date);
   if (bookingIndex === -1) return res.status(404).json({ error: 'Booking not found.' });
 
@@ -128,13 +146,11 @@ app.post('/api/cancel', async (req, res) => {
   allBookings.splice(bookingIndex, 1);
   activeBookings.delete(bookingKey);
 
-  // 2. FIFO Queue Logic: Check if anyone is waiting for this date
+  // Queue Dequeue Logic: If someone is waiting for this date, automatically assign freed spot
   const queueIndex = waitlistQueue.findIndex(w => w.date === date);
   if (queueIndex !== -1) {
-    // Dequeue (shift) the first person in line
     const nextInLine = waitlistQueue.splice(queueIndex, 1)[0];
     
-    // Automatically assign them the newly freed space
     const newBooking = {
       employeeId: nextInLine.employeeId,
       row: cancelledBooking.row,
@@ -143,10 +159,9 @@ app.post('/api/cancel', async (req, res) => {
     };
     allBookings.push(newBooking);
     activeBookings.add(`${nextInLine.employeeId}_${date}`);
-    console.log(`[QUEUE] Assigned freed space to ${nextInLine.employeeId} from waitlist.`);
+    console.log(`[QUEUE] Automatically assigned freed spot on ${date} to ${nextInLine.employeeId}.`);
   }
 
-  // 3. Save updated arrays to ledger
   try {
     const ledgerPath = path.join(__dirname, 'data', 'ledger.json');
     const ledgerData = JSON.parse(await fs.readFile(ledgerPath, 'utf-8'));
@@ -154,13 +169,12 @@ app.post('/api/cancel', async (req, res) => {
     ledgerData.waitlist = waitlistQueue;
     await fs.writeFile(ledgerPath, JSON.stringify(ledgerData, null, 2));
 
-    return res.status(200).json({ message: 'Booking cancelled successfully' });
+    return res.status(200).json({ message: 'Booking cancelled successfully.' });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to save changes.' });
   }
 });
 
-// NEW: Add a user to the waitlist Queue
 app.post('/api/waitlist', async (req, res) => {
   const { employeeId, date } = req.body;
   
@@ -170,10 +184,9 @@ app.post('/api/waitlist', async (req, res) => {
   
   const alreadyWaiting = waitlistQueue.some(w => w.employeeId === employeeId && w.date === date);
   if (alreadyWaiting) {
-    return res.status(409).json({ error: 'You are already on the waitlist.' });
+    return res.status(409).json({ error: 'You are already on the waitlist for this date.' });
   }
 
-  // Enqueue (push) to the end of the line
   waitlistQueue.push({ employeeId, date }); 
 
   try {
@@ -181,9 +194,25 @@ app.post('/api/waitlist', async (req, res) => {
     const ledgerData = JSON.parse(await fs.readFile(ledgerPath, 'utf-8'));
     ledgerData.waitlist = waitlistQueue;
     await fs.writeFile(ledgerPath, JSON.stringify(ledgerData, null, 2));
-    return res.status(200).json({ message: 'Added to waitlist' });
+    return res.status(200).json({ message: 'Added to waitlist successfully.' });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to join waitlist.' });
+  }
+});
+
+// Leave waitlist endpoint
+app.post('/api/waitlist/leave', async (req, res) => {
+  const { employeeId, date } = req.body;
+  waitlistQueue = waitlistQueue.filter(w => !(w.employeeId === employeeId && w.date === date));
+
+  try {
+    const ledgerPath = path.join(__dirname, 'data', 'ledger.json');
+    const ledgerData = JSON.parse(await fs.readFile(ledgerPath, 'utf-8'));
+    ledgerData.waitlist = waitlistQueue;
+    await fs.writeFile(ledgerPath, JSON.stringify(ledgerData, null, 2));
+    return res.status(200).json({ message: 'Removed from waitlist.' });
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to leave waitlist.' });
   }
 });
 

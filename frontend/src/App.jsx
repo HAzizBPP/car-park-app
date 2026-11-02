@@ -11,51 +11,46 @@ function App() {
   
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [myBookings, setMyBookings] = useState([]);
+  const [myWaitlist, setMyWaitlist] = useState([]);
 
   const rowLetters = ['A', 'B', 'C', 'D', 'E'];
   const formatBayName = (row, col) => `${rowLetters[row]}-${col + 1}`;
 
-  // Automatically check if the selected date is a Friday for easy testing
-  const isFriday = new Date(selectedDate + 'T00:00:00').getDay() === 5;
-
-  // Check if every single space in the 5x5 grid is occupied
+  // Check if every spot in grid is occupied
   const isGridFull = grid.length > 0 && grid.every(row => row.every(cell => cell !== null));
 
-  // The car park is full if all 25 spaces are booked OR if it's a Friday
-  const isCarParkFull = isGridFull || isFriday;
+  // Check if user already holds a booking or waitlist position on selected date
+  const hasBookingForDate = myBookings.some(b => b.date === selectedDate);
+  const isOnWaitlistForDate = myWaitlist.some(w => w.date === selectedDate);
 
-  // Render Friday as completely full visually for demonstration purposes
-  const displayGrid = isFriday 
-    ? Array(5).fill().map(() => Array(5).fill({ employeeId: 'FULL' }))
-    : grid;
-
-  useEffect(() => {
-    if (user) {
-      const fetchGrid = async () => {
-        try {
-          const response = await api.get(`/grid?date=${selectedDate}`);
-          setGrid(response.data.grid);
-        } catch (err) {
-          console.error('Failed to fetch grid:', err);
-        }
-      };
-      fetchGrid();
-    }
-  }, [user, selectedDate]);
-
-  const fetchMyBookings = async () => {
+  const fetchGrid = async () => {
     if (user) {
       try {
-        const response = await api.get(`/bookings/${user.id}`);
-        setMyBookings(response.data.bookings);
+        const response = await api.get(`/grid?date=${selectedDate}`);
+        setGrid(response.data.grid);
       } catch (err) {
-        console.error('Failed to fetch bookings:', err);
+        console.error('Failed to fetch grid:', err);
+      }
+    }
+  };
+
+  const fetchUserData = async () => {
+    if (user) {
+      try {
+        const bookingsRes = await api.get(`/bookings/${user.id}`);
+        setMyBookings(bookingsRes.data.bookings);
+
+        const waitlistRes = await api.get(`/waitlist/${user.id}`);
+        setMyWaitlist(waitlistRes.data.waitlist);
+      } catch (err) {
+        console.error('Failed to fetch user data:', err);
       }
     }
   };
 
   useEffect(() => {
-    fetchMyBookings();
+    fetchGrid();
+    fetchUserData();
   }, [user, selectedDate]);
 
   const handleLogin = async (e) => {
@@ -70,20 +65,20 @@ function App() {
   };
 
   const handleBookSpace = async (row, col) => {
-    if (displayGrid[row] && displayGrid[row][col] !== null) return; 
+    if (grid[row] && grid[row][col] !== null) return; 
     
     try {
-      const response = await api.post('/book', { 
+      await api.post('/book', { 
         employeeId: user.id, 
         row, 
         col,
         date: selectedDate
       });
       
-      setGrid(response.data.grid);
       setBookingMessage(`Booking confirmed for bay ${formatBayName(row, col)}!`);
       setError('');
-      fetchMyBookings();
+      fetchGrid();
+      fetchUserData();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to book space.');
       setBookingMessage('');
@@ -99,10 +94,8 @@ function App() {
 
       setBookingMessage('Booking cancelled successfully.');
       setError('');
-      
-      const gridResponse = await api.get(`/grid?date=${selectedDate}`);
-      setGrid(gridResponse.data.grid);
-      fetchMyBookings();
+      fetchGrid();
+      fetchUserData();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to cancel booking.');
       setBookingMessage('');
@@ -118,8 +111,25 @@ function App() {
 
       setBookingMessage(response.data.message || 'Joined waitlist successfully!');
       setError('');
+      fetchUserData();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to join waitlist.');
+      setBookingMessage('');
+    }
+  };
+
+  const handleLeaveWaitlist = async (date) => {
+    try {
+      await api.post('/waitlist/leave', {
+        employeeId: user.id,
+        date: date
+      });
+
+      setBookingMessage('Removed from waitlist.');
+      setError('');
+      fetchUserData();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to leave waitlist.');
       setBookingMessage('');
     }
   };
@@ -179,17 +189,27 @@ function App() {
             {bookingMessage && <p style={{ color: 'green', fontWeight: 'bold' }}>{bookingMessage}</p>}
             {error && <p style={{ color: 'red', fontWeight: 'bold' }}>{error}</p>}
             
-            {isCarParkFull && (
+            {isGridFull && (
               <div style={{ marginBottom: '15px', padding: '12px', backgroundColor: '#fff3cd', border: '1px solid #ffeeba', borderRadius: '4px' }}>
                 <p style={{ margin: '0 0 10px 0', color: '#856404', fontWeight: 'bold' }}>
                   Car Park is Full for {selectedDate}!
                 </p>
-                <button 
-                  onClick={handleJoinWaitlist}
-                  style={{ padding: '8px 12px', backgroundColor: '#ffc107', color: '#212529', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
-                >
-                  Join Waitlist (Queue)
-                </button>
+                {hasBookingForDate ? (
+                  <p style={{ margin: 0, color: '#155724', fontWeight: 'bold' }}>
+                    You have a confirmed booking for this date.
+                  </p>
+                ) : isOnWaitlistForDate ? (
+                  <p style={{ margin: 0, color: '#0c5460', fontWeight: 'bold' }}>
+                    You are currently queued on the waitlist for this date.
+                  </p>
+                ) : (
+                  <button 
+                    onClick={handleJoinWaitlist}
+                    style={{ padding: '8px 12px', backgroundColor: '#ffc107', color: '#212529', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                  >
+                    Join Waitlist (Queue)
+                  </button>
+                )}
               </div>
             )}
 
@@ -199,7 +219,7 @@ function App() {
               gap: '10px', 
               marginTop: '15px' 
             }}>
-              {displayGrid.map((row, rowIndex) => 
+              {grid.map((row, rowIndex) => 
                 row.map((cell, colIndex) => (
                   <div 
                     key={`${rowIndex}-${colIndex}`}
@@ -241,6 +261,25 @@ function App() {
                       style={{ marginTop: '8px', padding: '5px 10px', backgroundColor: '#d9534f', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                     >
                       Cancel Booking
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <h3 style={{ marginTop: '20px' }}>My Waitlists</h3>
+            {myWaitlist.length === 0 ? (
+              <p style={{ fontSize: '14px', color: '#666' }}>Not queued for any dates.</p>
+            ) : (
+              <ul style={{ listStyleType: 'none', padding: 0 }}>
+                {myWaitlist.map((w, index) => (
+                  <li key={index} style={{ marginBottom: '10px', padding: '10px', background: '#fff', border: '1px solid #ffeeba', borderRadius: '4px' }}>
+                    <strong>Date:</strong> {w.date} <br/>
+                    <button 
+                      onClick={() => handleLeaveWaitlist(w.date)}
+                      style={{ marginTop: '8px', padding: '5px 10px', backgroundColor: '#6c757d', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                    >
+                      Leave Waitlist
                     </button>
                   </li>
                 ))}
