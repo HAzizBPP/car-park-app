@@ -1,20 +1,20 @@
 [
   {
-    "id": "EMP001",
+    "id": "emp001",
     "password": "password123",
     "name": "John James",
     "department": "Engineering",
     "vehicleReg": "AB12 CDE"
   },
   {
-    "id": "EMP002",
+    "id": "emp002",
     "password": "password123",
     "name": "Sarah Jenkins",
     "department": "Operations",
     "vehicleReg": "FG34 HIJ"
   },
   {
-    "id": "EMP003",
+    "id": "emp003",
     "password": "password123",
     "name": "David Chen",
     "department": "Finance",

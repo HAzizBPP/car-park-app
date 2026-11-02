@@ -12,9 +12,22 @@ function App() {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [myBookings, setMyBookings] = useState([]);
 
-  // Helper to convert row/col numbers to professional bay names (e.g., Row 0, Col 0 -> A-1)
   const rowLetters = ['A', 'B', 'C', 'D', 'E'];
   const formatBayName = (row, col) => `${rowLetters[row]}-${col + 1}`;
+
+  // Automatically check if the selected date is a Friday for easy testing
+  const isFriday = new Date(selectedDate + 'T00:00:00').getDay() === 5;
+
+  // Check if every single space in the 5x5 grid is occupied
+  const isGridFull = grid.length > 0 && grid.every(row => row.every(cell => cell !== null));
+
+  // The car park is full if all 25 spaces are booked OR if it's a Friday
+  const isCarParkFull = isGridFull || isFriday;
+
+  // Render Friday as completely full visually for demonstration purposes
+  const displayGrid = isFriday 
+    ? Array(5).fill().map(() => Array(5).fill({ employeeId: 'FULL' }))
+    : grid;
 
   useEffect(() => {
     if (user) {
@@ -57,7 +70,7 @@ function App() {
   };
 
   const handleBookSpace = async (row, col) => {
-    if (grid[row][col] !== null) return; 
+    if (displayGrid[row] && displayGrid[row][col] !== null) return; 
     
     try {
       const response = await api.post('/book', { 
@@ -73,6 +86,40 @@ function App() {
       fetchMyBookings();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to book space.');
+      setBookingMessage('');
+    }
+  };
+
+  const handleCancelBooking = async (date) => {
+    try {
+      await api.post('/cancel', {
+        employeeId: user.id,
+        date: date
+      });
+
+      setBookingMessage('Booking cancelled successfully.');
+      setError('');
+      
+      const gridResponse = await api.get(`/grid?date=${selectedDate}`);
+      setGrid(gridResponse.data.grid);
+      fetchMyBookings();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to cancel booking.');
+      setBookingMessage('');
+    }
+  };
+
+  const handleJoinWaitlist = async () => {
+    try {
+      const response = await api.post('/waitlist', {
+        employeeId: user.id,
+        date: selectedDate
+      });
+
+      setBookingMessage(response.data.message || 'Joined waitlist successfully!');
+      setError('');
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to join waitlist.');
       setBookingMessage('');
     }
   };
@@ -132,13 +179,27 @@ function App() {
             {bookingMessage && <p style={{ color: 'green', fontWeight: 'bold' }}>{bookingMessage}</p>}
             {error && <p style={{ color: 'red', fontWeight: 'bold' }}>{error}</p>}
             
+            {isCarParkFull && (
+              <div style={{ marginBottom: '15px', padding: '12px', backgroundColor: '#fff3cd', border: '1px solid #ffeeba', borderRadius: '4px' }}>
+                <p style={{ margin: '0 0 10px 0', color: '#856404', fontWeight: 'bold' }}>
+                  Car Park is Full for {selectedDate}!
+                </p>
+                <button 
+                  onClick={handleJoinWaitlist}
+                  style={{ padding: '8px 12px', backgroundColor: '#ffc107', color: '#212529', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
+                >
+                  Join Waitlist (Queue)
+                </button>
+              </div>
+            )}
+
             <div style={{ 
               display: 'grid', 
               gridTemplateColumns: 'repeat(5, 60px)', 
               gap: '10px', 
               marginTop: '15px' 
             }}>
-              {grid.map((row, rowIndex) => 
+              {displayGrid.map((row, rowIndex) => 
                 row.map((cell, colIndex) => (
                   <div 
                     key={`${rowIndex}-${colIndex}`}
@@ -156,7 +217,7 @@ function App() {
                       borderRadius: '4px',
                       cursor: cell ? 'not-allowed' : 'pointer'
                     }}
-                    title={cell ? `Occupied by ${cell.employeeId}` : `Book bay ${formatBayName(rowIndex, colIndex)}`}
+                    title={cell ? `Occupied` : `Book bay ${formatBayName(rowIndex, colIndex)}`}
                   >
                     {cell ? 'X' : formatBayName(rowIndex, colIndex)}
                   </div>
@@ -174,7 +235,13 @@ function App() {
                 {myBookings.map((b, index) => (
                   <li key={index} style={{ marginBottom: '10px', padding: '10px', background: '#fff', border: '1px solid #ddd', borderRadius: '4px' }}>
                     <strong>Date:</strong> {b.date} <br/>
-                    <strong>Bay:</strong> {formatBayName(b.row, b.col)}
+                    <strong>Bay:</strong> {formatBayName(b.row, b.col)} <br/>
+                    <button 
+                      onClick={() => handleCancelBooking(b.date)}
+                      style={{ marginTop: '8px', padding: '5px 10px', backgroundColor: '#d9534f', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                    >
+                      Cancel Booking
+                    </button>
                   </li>
                 ))}
               </ul>
