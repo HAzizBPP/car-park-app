@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import api from './api';
 
+const getLocalDate = () => {
+  const date = new Date();
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 function App() {
   const [employeeId, setEmployeeId] = useState('');
   const [password, setPassword] = useState('');
@@ -9,7 +17,7 @@ function App() {
   const [grid, setGrid] = useState([]);
   const [bookingMessage, setBookingMessage] = useState('');
   
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState(getLocalDate());
   const [myBookings, setMyBookings] = useState([]);
   const [myWaitlist, setMyWaitlist] = useState([]);
 
@@ -173,16 +181,17 @@ function App() {
             <p><strong>Department:</strong> {user.department} | <strong>Vehicle Reg:</strong> {user.vehicleReg}</p>
             
             <h4 style={{ marginTop: '30px' }}>Select Date</h4>
-            <input 
-              type="date" 
-              value={selectedDate} 
-              onChange={(e) => {
-                setSelectedDate(e.target.value);
-                setBookingMessage('');
-                setError('');
-              }} 
-              style={{ padding: '8px', marginBottom: '15px', border: '1px solid #ccc', borderRadius: '4px' }}
-            />
+              <input
+                type="date"
+                value={selectedDate}
+                min={getLocalDate()}
+                onChange={(e) => {
+                  setSelectedDate(e.target.value);
+                  setBookingMessage('');
+                  setError('');
+                }}
+                style={{ padding: '8px', marginBottom: '15px', border: '1px solid #ccc', borderRadius: '4px' }}
+              />
 
             <h4>Live Parking Availability</h4>
             
