@@ -13,11 +13,16 @@ const PORT = 5001;
 app.use(cors());
 app.use(express.json());
 
-const employeeMap = new Map(); 
-const activeBookings = new Set(); 
-let allBookings = []; 
-let waitlistQueue = []; 
+// In-memory structures initialised from JSON files at startup
+const employeeMap = new Map();
+const activeBookings = new Set();
+let allBookings = [];
+let waitlistQueue = [];
 
+/**
+ * Loads employee and ledger JSON files into in-memory collections at startup
+ * so lookups and availability checks avoid repeated disk reads.
+ */
 async function loadData() {
   try {
     const empPath = path.join(__dirname, 'data', 'employees.json');
@@ -27,23 +32,31 @@ async function loadData() {
     const ledgerPath = path.join(__dirname, 'data', 'ledger.json');
     const ledgerData = await fs.readFile(ledgerPath, 'utf-8');
     const ledger = JSON.parse(ledgerData);
-    
+
     waitlistQueue = ledger.waitlist || [];
     allBookings = ledger.bookings || [];
 
-    allBookings.forEach(booking => {
+    // Composite key prevents an employee from holding multiple bookings on the same date
+    allBookings.forEach((booking) => {
       activeBookings.add(`${booking.employeeId}_${booking.date}`);
     });
 
-    console.log(`[DATA] Loaded ${employeeMap.size} employees, ${allBookings.length} bookings, and ${waitlistQueue.length} waitlist entries.`);
+    console.log(
+      `[DATA] Loaded ${employeeMap.size} employees, ${allBookings.length} bookings, and ${waitlistQueue.length} waitlist entries.`
+    );
   } catch (error) {
     console.error('[ERROR] Failed to load data files:', error);
   }
 }
 
+/**
+ * Authenticates an employee by ID and password and returns a profile without password.
+ */
 app.post('/api/login', (req, res) => {
   const { id, password } = req.body;
-  if (!id || !password) return res.status(400).json({ error: 'ID and Password required' });
+  if (!id || !password) {
+    return res.status(400).json({ error: 'ID and Password required' });
+  }
 
   const employee = employeeMap.get(id);
   if (!employee || employee.password !== password) {
@@ -54,18 +67,21 @@ app.post('/api/login', (req, res) => {
   return res.status(200).json({ user: userProfile });
 });
 
-// GET /api/grid?date=YYYY-MM-DD
+/**
+ * Builds and returns the 5x5 parking availability grid for a given date (YYYY-MM-DD).
+ */
 app.get('/api/grid', (req, res) => {
   const { date } = req.query;
   const targetDate = date || new Date().toISOString().split('T')[0];
 
-  const grid = Array(5).fill().map(() => Array(5).fill(null));
+  const grid = Array(5)
+    .fill()
+    .map(() => Array(5).fill(null));
 
-  // Check if target date is a Friday
+  // Friday restricts 24 of 25 bays to system reservations, leaving E-5 (row 4, col 4) available
   const isFriday = new Date(targetDate + 'T00:00:00').getDay() === 5;
 
   if (isFriday) {
-    // Fill 24 out of 25 spots with system reservations, leaving E-5 (row 4, col 4) open
     for (let r = 0; r < 5; r++) {
       for (let c = 0; c < 5; c++) {
         if (!(r === 4 && c === 4)) {
@@ -75,8 +91,8 @@ app.get('/api/grid', (req, res) => {
     }
   }
 
-  // Overlay actual bookings from ledger
-  allBookings.forEach(booking => {
+  // Overlay confirmed bookings onto the grid for the requested date
+  allBookings.forEach((booking) => {
     if (booking.date === targetDate) {
       grid[booking.row][booking.col] = booking;
     }
@@ -85,23 +101,32 @@ app.get('/api/grid', (req, res) => {
   res.status(200).json({ grid });
 });
 
+/**
+ * Returns upcoming bookings for a specific employee from the current date onward.
+ */
 app.get('/api/bookings/:employeeId', (req, res) => {
   const { employeeId } = req.params;
   const today = new Date().toISOString().split('T')[0];
-  
+
   const userBookings = allBookings.filter(
-    b => b.employeeId === employeeId && b.date >= today
+    (b) => b.employeeId === employeeId && b.date >= today
   );
   res.status(200).json({ bookings: userBookings });
 });
 
-// GET /api/waitlist/:employeeId - Fetch active waitlist entries for user
+/**
+ * Returns active waitlist entries for a specific employee.
+ */
 app.get('/api/waitlist/:employeeId', (req, res) => {
   const { employeeId } = req.params;
-  const userWaitlist = waitlistQueue.filter(w => w.employeeId === employeeId);
+  const userWaitlist = waitlistQueue.filter((w) => w.employeeId === employeeId);
   res.status(200).json({ waitlist: userWaitlist });
 });
 
+/**
+ * Validates and creates a parking booking for an employee on a target date,
+ * updating in-memory state and persisting bookings to ledger.json.
+ */
 app.post('/api/book', async (req, res) => {
   const { employeeId, row, col, date } = req.body;
   const bookingDate = date || new Date().toISOString().split('T')[0];
@@ -112,9 +137,16 @@ app.post('/api/book', async (req, res) => {
   }
 
   const isFriday = new Date(bookingDate + 'T00:00:00').getDay() === 5;
-  const spaceTaken = allBookings.some(b => b.date === bookingDate && b.row === row && b.col === col);
-  
-  if (spaceTaken || (isFriday && (row !== 4 || col !== 4) && !allBookings.some(b => b.date === bookingDate && b.row === row && b.col === col))) {
+  const spaceTaken = allBookings.some(
+    (b) => b.date === bookingDate && b.row === row && b.col === col
+  );
+
+  if (
+    spaceTaken ||
+    (isFriday &&
+      (row !== 4 || col !== 4) &&
+      !allBookings.some((b) => b.date === bookingDate && b.row === row && b.col === col))
+  ) {
     return res.status(400).json({ error: 'Space is already occupied on this date.' });
   }
 
@@ -134,32 +166,41 @@ app.post('/api/book', async (req, res) => {
   }
 });
 
-// Cancel a booking and automatically process waitlist FIFO queue
+/**
+ * Cancels an existing booking and promotes the earliest queued entry for that
+ * date (FIFO within the matching date) before saving changes to ledger.json.
+ */
 app.post('/api/cancel', async (req, res) => {
   const { employeeId, date } = req.body;
   const bookingKey = `${employeeId}_${date}`;
 
-  const bookingIndex = allBookings.findIndex(b => b.employeeId === employeeId && b.date === date);
-  if (bookingIndex === -1) return res.status(404).json({ error: 'Booking not found.' });
+  const bookingIndex = allBookings.findIndex(
+    (b) => b.employeeId === employeeId && b.date === date
+  );
+  if (bookingIndex === -1) {
+    return res.status(404).json({ error: 'Booking not found.' });
+  }
 
   const cancelledBooking = allBookings[bookingIndex];
   allBookings.splice(bookingIndex, 1);
   activeBookings.delete(bookingKey);
 
-  // Queue Dequeue Logic: If someone is waiting for this date, automatically assign freed spot
-  const queueIndex = waitlistQueue.findIndex(w => w.date === date);
+  // Promote the earliest queued entry for the cancelled date into the freed bay
+  const queueIndex = waitlistQueue.findIndex((w) => w.date === date);
   if (queueIndex !== -1) {
     const nextInLine = waitlistQueue.splice(queueIndex, 1)[0];
-    
+
     const newBooking = {
       employeeId: nextInLine.employeeId,
       row: cancelledBooking.row,
       col: cancelledBooking.col,
-      date: date
+      date: date,
     };
     allBookings.push(newBooking);
     activeBookings.add(`${nextInLine.employeeId}_${date}`);
-    console.log(`[QUEUE] Automatically assigned freed spot on ${date} to ${nextInLine.employeeId}.`);
+    console.log(
+      `[QUEUE] Automatically assigned freed spot on ${date} to ${nextInLine.employeeId}.`
+    );
   }
 
   try {
@@ -175,19 +216,24 @@ app.post('/api/cancel', async (req, res) => {
   }
 });
 
+/**
+ * Adds an eligible employee to the waitlist for a date and persists ledger.json.
+ */
 app.post('/api/waitlist', async (req, res) => {
   const { employeeId, date } = req.body;
-  
+
   if (activeBookings.has(`${employeeId}_${date}`)) {
     return res.status(409).json({ error: 'You already have a booking for this date.' });
   }
-  
-  const alreadyWaiting = waitlistQueue.some(w => w.employeeId === employeeId && w.date === date);
+
+  const alreadyWaiting = waitlistQueue.some(
+    (w) => w.employeeId === employeeId && w.date === date
+  );
   if (alreadyWaiting) {
     return res.status(409).json({ error: 'You are already on the waitlist for this date.' });
   }
 
-  waitlistQueue.push({ employeeId, date }); 
+  waitlistQueue.push({ employeeId, date });
 
   try {
     const ledgerPath = path.join(__dirname, 'data', 'ledger.json');
@@ -200,10 +246,14 @@ app.post('/api/waitlist', async (req, res) => {
   }
 });
 
-// Leave waitlist endpoint
+/**
+ * Removes an employee's waitlist entry for a given date and persists ledger.json.
+ */
 app.post('/api/waitlist/leave', async (req, res) => {
   const { employeeId, date } = req.body;
-  waitlistQueue = waitlistQueue.filter(w => !(w.employeeId === employeeId && w.date === date));
+  waitlistQueue = waitlistQueue.filter(
+    (w) => !(w.employeeId === employeeId && w.date === date)
+  );
 
   try {
     const ledgerPath = path.join(__dirname, 'data', 'ledger.json');
