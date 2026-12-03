@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import api from './api';
 
+/**
+ * Formats today's local calendar date as YYYY-MM-DD for date-picker defaults.
+ */
 const getLocalDate = () => {
   const date = new Date();
   const year = date.getFullYear();
@@ -16,7 +19,7 @@ function App() {
   const [error, setError] = useState('');
   const [grid, setGrid] = useState([]);
   const [bookingMessage, setBookingMessage] = useState('');
-  
+
   const [selectedDate, setSelectedDate] = useState(getLocalDate());
   const [myBookings, setMyBookings] = useState([]);
   const [myWaitlist, setMyWaitlist] = useState([]);
@@ -24,13 +27,16 @@ function App() {
   const rowLetters = ['A', 'B', 'C', 'D', 'E'];
   const formatBayName = (row, col) => `${rowLetters[row]}-${col + 1}`;
 
-  // Check if every spot in grid is occupied
-  const isGridFull = grid.length > 0 && grid.every(row => row.every(cell => cell !== null));
+  // Show waitlist option only when every cell in the 5x5 grid is non-null
+  const isGridFull =
+    grid.length > 0 && grid.every((row) => row.every((cell) => cell !== null));
 
-  // Check if user already holds a booking or waitlist position on selected date
-  const hasBookingForDate = myBookings.some(b => b.date === selectedDate);
-  const isOnWaitlistForDate = myWaitlist.some(w => w.date === selectedDate);
+  const hasBookingForDate = myBookings.some((b) => b.date === selectedDate);
+  const isOnWaitlistForDate = myWaitlist.some((w) => w.date === selectedDate);
 
+  /**
+   * Fetches the 5x5 parking grid for the currently selected date.
+   */
   const fetchGrid = async () => {
     if (user) {
       try {
@@ -42,6 +48,9 @@ function App() {
     }
   };
 
+  /**
+   * Refreshes the logged-in employee's upcoming bookings and waitlist entries.
+   */
   const fetchUserData = async () => {
     if (user) {
       try {
@@ -56,6 +65,7 @@ function App() {
     }
   };
 
+  // Re-sync grid and user lists whenever login state or selected date changes
   useEffect(() => {
     fetchGrid();
     fetchUserData();
@@ -72,17 +82,20 @@ function App() {
     }
   };
 
+  /**
+   * Submits a booking for an unoccupied bay on selectedDate and refreshes state.
+   */
   const handleBookSpace = async (row, col) => {
-    if (grid[row] && grid[row][col] !== null) return; 
-    
+    if (grid[row] && grid[row][col] !== null) return;
+
     try {
-      await api.post('/book', { 
-        employeeId: user.id, 
-        row, 
+      await api.post('/book', {
+        employeeId: user.id,
+        row,
         col,
-        date: selectedDate
+        date: selectedDate,
       });
-      
+
       setBookingMessage(`Booking confirmed for bay ${formatBayName(row, col)}!`);
       setError('');
       fetchGrid();
@@ -97,7 +110,7 @@ function App() {
     try {
       await api.post('/cancel', {
         employeeId: user.id,
-        date: date
+        date: date,
       });
 
       setBookingMessage('Booking cancelled successfully.');
@@ -114,7 +127,7 @@ function App() {
     try {
       const response = await api.post('/waitlist', {
         employeeId: user.id,
-        date: selectedDate
+        date: selectedDate,
       });
 
       setBookingMessage(response.data.message || 'Joined waitlist successfully!');
@@ -130,7 +143,7 @@ function App() {
     try {
       await api.post('/waitlist/leave', {
         employeeId: user.id,
-        date: date
+        date: date,
       });
 
       setBookingMessage('Removed from waitlist.');
@@ -145,59 +158,61 @@ function App() {
   return (
     <div style={{ padding: '40px', fontFamily: 'Arial, sans-serif', maxWidth: '800px', margin: '0 auto' }}>
       <h2>Lloyds Car Park Portal</h2>
-      
+
       {!user ? (
         <form onSubmit={handleLogin} style={{ maxWidth: '400px' }}>
           <div style={{ marginBottom: '15px' }}>
             <label>Employee ID</label><br />
-            <input 
-              type="text" 
-              value={employeeId} 
-              onChange={(e) => setEmployeeId(e.target.value)} 
+            <input
+              type="text"
+              value={employeeId}
+              onChange={(e) => setEmployeeId(e.target.value)}
               style={{ width: '100%', padding: '8px', marginTop: '5px' }}
-              required 
+              required
             />
           </div>
           <div style={{ marginBottom: '15px' }}>
             <label>Password</label><br />
-            <input 
-              type="password" 
-              value={password} 
-              onChange={(e) => setPassword(e.target.value)} 
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
               style={{ width: '100%', padding: '8px', marginTop: '5px' }}
-              required 
+              required
             />
           </div>
-          <button type="submit" style={{ padding: '10px 15px', background: '#00539f', color: '#fff', border: 'none', cursor: 'pointer' }}>
+          <button
+            type="submit"
+            style={{ padding: '10px 15px', background: '#00539f', color: '#fff', border: 'none', cursor: 'pointer' }}
+          >
             Login
           </button>
           {error && <p style={{ color: 'red', marginTop: '10px' }}>{error}</p>}
         </form>
       ) : (
         <div style={{ display: 'flex', gap: '50px', flexWrap: 'wrap' }}>
-          
           <div style={{ flex: '1', minWidth: '300px' }}>
             <h3>Welcome, {user.name}</h3>
             <p><strong>Department:</strong> {user.department} | <strong>Vehicle Reg:</strong> {user.vehicleReg}</p>
-            
+
             <h4 style={{ marginTop: '30px' }}>Select Date</h4>
-              <input
-                type="date"
-                value={selectedDate}
-                min={getLocalDate()}
-                onChange={(e) => {
-                  setSelectedDate(e.target.value);
-                  setBookingMessage('');
-                  setError('');
-                }}
-                style={{ padding: '8px', marginBottom: '15px', border: '1px solid #ccc', borderRadius: '4px' }}
-              />
+            <input
+              type="date"
+              value={selectedDate}
+              min={getLocalDate()}
+              onChange={(e) => {
+                setSelectedDate(e.target.value);
+                setBookingMessage('');
+                setError('');
+              }}
+              style={{ padding: '8px', marginBottom: '15px', border: '1px solid #ccc', borderRadius: '4px' }}
+            />
 
             <h4>Live Parking Availability</h4>
-            
+
             {bookingMessage && <p style={{ color: 'green', fontWeight: 'bold' }}>{bookingMessage}</p>}
             {error && <p style={{ color: 'red', fontWeight: 'bold' }}>{error}</p>}
-            
+
             {isGridFull && (
               <div style={{ marginBottom: '15px', padding: '12px', backgroundColor: '#fff3cd', border: '1px solid #ffeeba', borderRadius: '4px' }}>
                 <p style={{ margin: '0 0 10px 0', color: '#856404', fontWeight: 'bold' }}>
@@ -212,7 +227,7 @@ function App() {
                     You are currently queued on the waitlist for this date.
                   </p>
                 ) : (
-                  <button 
+                  <button
                     onClick={handleJoinWaitlist}
                     style={{ padding: '8px 12px', backgroundColor: '#ffc107', color: '#212529', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
                   >
@@ -222,15 +237,17 @@ function App() {
               </div>
             )}
 
-            <div style={{ 
-              display: 'grid', 
-              gridTemplateColumns: 'repeat(5, 60px)', 
-              gap: '10px', 
-              marginTop: '15px' 
-            }}>
-              {grid.map((row, rowIndex) => 
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(5, 60px)',
+                gap: '10px',
+                marginTop: '15px',
+              }}
+            >
+              {grid.map((row, rowIndex) =>
                 row.map((cell, colIndex) => (
-                  <div 
+                  <div
                     key={`${rowIndex}-${colIndex}`}
                     onClick={() => handleBookSpace(rowIndex, colIndex)}
                     style={{
@@ -244,9 +261,9 @@ function App() {
                       fontWeight: 'bold',
                       fontSize: '14px',
                       borderRadius: '4px',
-                      cursor: cell ? 'not-allowed' : 'pointer'
+                      cursor: cell ? 'not-allowed' : 'pointer',
                     }}
-                    title={cell ? `Occupied` : `Book bay ${formatBayName(rowIndex, colIndex)}`}
+                    title={cell ? 'Occupied' : `Book bay ${formatBayName(rowIndex, colIndex)}`}
                   >
                     {cell ? 'X' : formatBayName(rowIndex, colIndex)}
                   </div>
@@ -263,9 +280,9 @@ function App() {
               <ul style={{ listStyleType: 'none', padding: 0 }}>
                 {myBookings.map((b, index) => (
                   <li key={index} style={{ marginBottom: '10px', padding: '10px', background: '#fff', border: '1px solid #ddd', borderRadius: '4px' }}>
-                    <strong>Date:</strong> {b.date} <br/>
-                    <strong>Bay:</strong> {formatBayName(b.row, b.col)} <br/>
-                    <button 
+                    <strong>Date:</strong> {b.date} <br />
+                    <strong>Bay:</strong> {formatBayName(b.row, b.col)} <br />
+                    <button
                       onClick={() => handleCancelBooking(b.date)}
                       style={{ marginTop: '8px', padding: '5px 10px', backgroundColor: '#d9534f', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                     >
@@ -283,8 +300,8 @@ function App() {
               <ul style={{ listStyleType: 'none', padding: 0 }}>
                 {myWaitlist.map((w, index) => (
                   <li key={index} style={{ marginBottom: '10px', padding: '10px', background: '#fff', border: '1px solid #ffeeba', borderRadius: '4px' }}>
-                    <strong>Date:</strong> {w.date} <br/>
-                    <button 
+                    <strong>Date:</strong> {w.date} <br />
+                    <button
                       onClick={() => handleLeaveWaitlist(w.date)}
                       style={{ marginTop: '8px', padding: '5px 10px', backgroundColor: '#6c757d', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
                     >
@@ -295,7 +312,6 @@ function App() {
               </ul>
             )}
           </div>
-
         </div>
       )}
     </div>
